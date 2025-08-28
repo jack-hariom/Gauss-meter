@@ -1,0 +1,102 @@
+#include <Wire.h>
+#include <Adafruit_GFX.h>
+#include <Adafruit_SSD1306.h>
+
+#define SCREEN_WIDTH 128
+#define SCREEN_HEIGHT 64
+#define OLED_RESET -1
+Adafruit_SSD1306 display(SCREEN_WIDTH, SCREEN_HEIGHT, &Wire, OLED_RESET);
+
+#define HALL_SENSOR_PIN A0
+#define POT_PIN A1
+
+// Calibration constants
+const float BASE_NULL_VOLTAGE = 2.5;      // change it to zero the value eg: 2.37- 2.47....
+const float POT_FINE_RANGE = 0.05;         // Potentiometer voltage adjustment total range ±0.025V
+const float SENSOR_SENSITIVITY = 0.00305; // (V/Gauss) sestivity to make value right change it to 0.002500 - 0.000335
+
+
+const int NUM_SAMPLES = 16; //average value sample data points 
+int rawSamples[NUM_SAMPLES];
+int sampleIndex = 0;
+bool bufferFilled = false;
+
+void setup() {
+  Serial.begin(115200);
+
+  if(!display.begin(SSD1306_SWITCHCAPVCC, 0x3C)) {
+    Serial.println(F("SSD1306 allocation failed"));
+    while(true);
+  }
+
+  display.clearDisplay();
+  display.setTextSize(1);
+  display.setTextColor(SSD1306_WHITE);
+  display.setCursor(0, 0);
+  display.println(F("Magnetic Field Meter"));
+  display.println(F("Pot: Fine Zero Adj"));
+  display.display();
+  delay(1500);
+
+  int initialReading = analogRead(HALL_SENSOR_PIN);
+  for(int i=0; i<NUM_SAMPLES; i++) {
+    rawSamples[i] = initialReading;
+  }
+}
+
+float getAverageRawSensor() {
+  int sensorRaw = analogRead(HALL_SENSOR_PIN);
+  rawSamples[sampleIndex] = sensorRaw;
+  sampleIndex = (sampleIndex + 1) % NUM_SAMPLES;
+  if(sampleIndex == 0) bufferFilled = true;
+
+  int count = bufferFilled ? NUM_SAMPLES : sampleIndex;
+  long sum = 0;
+  for(int i=0; i<count; i++) {
+    sum += rawSamples[i];
+  }
+  return sum / (float)count;
+}
+
+float mapPotAdjustment() {
+  int potValue = analogRead(POT_PIN);
+  float potOffset = ((potValue - 512.0) / 511.0) * (POT_FINE_RANGE / 2.0);   // Potentiometer adjustment Map from 0-1023 to -potFineRange/2 ... +potFineRange/2
+  return potOffset;
+}
+
+void loop() {
+  float avgRaw = getAverageRawSensor();
+  float sensorVoltage = avgRaw * (5.0 / 1023.0);
+  float potZeroAdj = mapPotAdjustment();
+  float vNull = BASE_NULL_VOLTAGE + potZeroAdj;    // Calculate effective zero voltage
+  float gaussRaw = (sensorVoltage - vNull) / SENSOR_SENSITIVITY;  // Calculate magnetic field in Gauss (rounded integer)
+  int gaussInt = round(gaussRaw);
+
+
+  Serial.print(F("Sensor V: "));
+  Serial.print(sensorVoltage, 3);
+  Serial.print(F(" V, Zero Adj: "));
+  Serial.print(potZeroAdj, 4);
+  Serial.print(F(" V, Magnetic Field: "));
+  Serial.print(gaussInt);
+  Serial.println(F(" G"));
+
+
+  display.clearDisplay();
+  display.setTextSize(1);
+  display.setCursor(0, 0);
+  display.println(F("Magnetic Field Meter"));
+
+  display.setTextSize(3);
+  display.setCursor(0, 20);
+  display.print(gaussInt);
+  display.print(F(" G"));
+
+  display.setTextSize(1);
+  display.setCursor(0, 55);
+  display.print(F("Zero Adj: "));
+  display.print(potZeroAdj, 4);
+  display.display();
+
+  delay(100);
+}
